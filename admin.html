@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Paramètres</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Syne:wght@700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<style>
+  :root { --bg:#0d0716; --purple:#5B2A86; --violet:#8E4EC6; --lilac:#C9A7FF; --text:#F4EEFF; }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--bg); color:var(--text); font-family:'Inter',sans-serif; padding:1.2rem; min-height:100vh; }
+  h1, h2 { font-family:'Syne',sans-serif; }
+  h1 { font-size:1.8rem; margin-bottom:1rem; }
+  h2 { font-size:1.2rem; color:var(--lilac); margin:1.5rem 0 .8rem; }
+  .card { background:rgba(91,42,134,.18); border:1px solid var(--violet); border-radius:16px; padding:1rem; margin-bottom:1rem; }
+  label { display:block; font-size:.8rem; color:var(--lilac); margin:.6rem 0 .25rem; }
+  input, textarea { width:100%; background:#1a0f26; color:var(--text); border:1px solid var(--violet); border-radius:10px; padding:.6rem; font-family:inherit; font-size:.95rem; }
+  textarea { min-height:80px; resize:vertical; }
+  button { font-family:inherit; background:var(--purple); color:var(--text); border:1px solid var(--violet); border-radius:999px; padding:.55rem 1rem; font-size:.85rem; cursor:pointer; margin:.3rem .3rem 0 0; }
+  button.ghost { background:transparent; color:var(--lilac); }
+  button.danger { border-color:#c0392b; background:#5a1a1a; }
+  .item { display:flex; gap:.8rem; align-items:flex-start; border-bottom:1px solid rgba(142,78,198,.3); padding:.8rem 0; flex-wrap:wrap; }
+  .item img { width:90px; height:90px; object-fit:cover; border-radius:50%; flex-shrink:0; }
+  .item .body { flex:1; min-width:200px; }
+  .msg { font-size:.85rem; color:var(--lilac); min-height:1.2em; margin-top:.5rem; }
+  .hidden { display:none !important; }
+  audio { width:100%; margin-top:.5rem; }
+  .top { display:flex; justify-content:space-between; align-items:center; }
+</style>
+</head>
+<body>
+
+<div id="login" class="card">
+  <h1>Connexion</h1>
+  <label>Email</label>
+  <input id="email" type="email" autocomplete="username">
+  <label>Mot de passe</label>
+  <input id="password" type="password" autocomplete="current-password">
+  <button id="btnLogin">Se connecter</button>
+  <div class="msg" id="loginMsg"></div>
+</div>
+
+<div id="panel" class="hidden">
+  <div class="top">
+    <h1>Paramètres</h1>
+    <button class="ghost" id="btnLogout">Déconnexion</button>
+  </div>
+
+  <div class="card">
+    <h2>Musique</h2>
+    <audio id="musicPreview" controls></audio>
+    <label>Remplacer la musique (MP3 ou M4A)</label>
+    <input type="file" id="musicFile" accept="audio/*">
+    <button id="btnMusic">Téléverser</button>
+    <button class="danger" id="btnMusicDel">Supprimer la musique</button>
+    <div class="msg" id="musicMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Textes</h2>
+    <label>Prénom (sur l'accueil)</label>
+    <input id="prenom">
+    <label>Message de bienvenue</label>
+    <input id="bienvenue">
+    <label>Signature</label>
+    <input id="signature">
+    <button id="btnTexts">Enregistrer les textes</button>
+    <div class="msg" id="textsMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Photos et poèmes</h2>
+    <div id="items"></div>
+    <label>Ajouter une photo</label>
+    <input type="file" id="newFile" accept="image/*">
+    <button id="btnAdd">Ajouter</button>
+    <div class="msg" id="itemsMsg"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const BUCKET = 'surprise-media';
+let items = [];
+
+function say(id, text) { $(id).textContent = text; setTimeout(() => $(id).textContent = '', 3000); }
+
+async function showAdmin() {
+  $('login').classList.add('hidden');
+  $('panel').classList.remove('hidden');
+  await loadReglages();
+  await loadItems();
+}
+
+sb.auth.getSession().then(({ data }) => { if (data.session) showAdmin(); });
+
+$('btnLogin').addEventListener('click', async () => {
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  if (error) say('loginMsg', 'Connexion refusée : ' + error.message);
+  else showAdmin();
+});
+
+$('btnLogout').addEventListener('click', async () => {
+  await sb.auth.signOut();
+  location.reload();
+});
+
+async function uploadFile(file, folder) {
+  const ext = (file.name.split('.').pop() || 'bin').toLowerCase();
+  const path = `${folder}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type });
+  if (error) throw error;
+  return sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
+async function loadReglages() {
+  const { data, error } = await sb.from('reglages').select('*').eq('id', 1).single();
+  if (error) return say('textsMsg', 'Erreur : ' + error.message);
+  $('prenom').value = data.prenom || '';
+  $('bienvenue').value = data.message_bienvenue || '';
+  $('signature').value = data.signature || '';
+  if (data.musique_url) $('musicPreview').src = data.musique_url;
+}
+
+$('btnTexts').addEventListener('click', async () => {
+  const { error } = await sb.from('reglages').update({
+    prenom: $('prenom').value,
+    message_bienvenue: $('bienvenue').value,
+    signature: $('signature').value,
+  }).eq('id', 1);
+  say('textsMsg', error ? 'Erreur : ' + error.message : 'Enregistré ✔');
+});
+
+$('btnMusic').addEventListener('click', async () => {
+  const file = $('musicFile').files[0];
+  if (!file) return say('musicMsg', 'Choisis un fichier d\'abord.');
+  say('musicMsg', 'Envoi en cours…');
+  try {
+    const url = await uploadFile(file, 'musique');
+    await sb.from('reglages').update({ musique_url: url }).eq('id', 1);
+    $('musicPreview').src = url;
+    say('musicMsg', 'Musique mise à jour ✔');
+  } catch (e) { say('musicMsg', 'Erreur : ' + e.message); }
+});
+
+$('btnMusicDel').addEventListener('click', async () => {
+  if (!confirm('Supprimer la musique ?')) return;
+  await sb.from('reglages').update({ musique_url: null }).eq('id', 1);
+  $('musicPreview').removeAttribute('src');
+  say('musicMsg', 'Musique supprimée');
+});
+
+async function loadItems() {
+  const { data, error } = await sb.from('surprise_items').select('*').order('ordre', { ascending: true });
+  if (error) return say('itemsMsg', 'Erreur : ' + error.message);
+  items = data;
+  renderItems();
+}
+
+function renderItems() {
+  const box = $('items');
+  box.innerHTML = '';
+  items.forEach((it, i) => {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `
+      <img src="${it.image_url}" alt="">
+      <div class="body">
+        <label>Poème ${i + 1}</label>
+        <textarea></textarea>
+        <div>
+          <button class="ghost" data-act="up">↑</button>
+          <button class="ghost" data-act="down">↓</button>
+          <button data-act="save">Enregistrer</button>
+          <button class="ghost" data-act="photo">Changer la photo</button>
+          <button class="danger" data-act="del">Supprimer</button>
+          <input type="file" accept="image/*" class="hidden">
+        </div>
+      </div>`;
+    row.querySelector('textarea').value = it.poeme || '';
+    row.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => action(btn.dataset.act, i, row)));
+    row.querySelector('input[type=file]').addEventListener('change', e => changePhoto(i, e.target.files[0]));
+    box.appendChild(row);
+  });
+}
+
+async function action(act, i, row) {
+  const it = items[i];
+  if (act === 'photo') return row.querySelector('input[type=file]').click();
+
+  if (act === 'save') {
+    const poeme = row.querySelector('textarea').value;
+    const { error } = await sb.from('surprise_items').update({ poeme }).eq('id', it.id);
+    return say('itemsMsg', error ? 'Erreur : ' + error.message : 'Poème enregistré ✔');
+  }
+
+  if (act === 'del') {
+    if (!confirm('Supprimer cette photo ?')) return;
+    const { error } = await sb.from('surprise_items').delete().eq('id', it.id);
+    if (error) return say('itemsMsg', 'Erreur : ' + error.message);
+    return loadItems();
+  }
+
+  if (act === 'up' || act === 'down') {
+    const j = act === 'up' ? i - 1 : i + 1;
+    if (j < 0 || j >= items.length) return;
+    const other = items[j];
+    await sb.from('surprise_items').update({ ordre: other.ordre }).eq('id', it.id);
+    await sb.from('surprise_items').update({ ordre: it.ordre }).eq('id', other.id);
+    return loadItems();
+  }
+}
+
+async function changePhoto(i, file) {
+  if (!file) return;
+  say('itemsMsg', 'Envoi de la photo…');
+  try {
+    const url = await uploadFile(file, 'photos');
+    await sb.from('surprise_items').update({ image_url: url }).eq('id', items[i].id);
+    loadItems();
+  } catch (e) { say('itemsMsg', 'Erreur : ' + e.message); }
+}
+
+$('btnAdd').addEventListener('click', async () => {
+  const file = $('newFile').files[0];
+  if (!file) return say('itemsMsg', 'Choisis une photo d\'abord.');
+  say('itemsMsg', 'Envoi de la photo…');
+  try {
+    const url = await uploadFile(file, 'photos');
+    const max = items.length ? Math.max(...items.map(x => x.ordre || 0)) : 0;
+    await sb.from('surprise_items').insert({ image_url: url, poeme: '', ordre: max + 1 });
+    $('newFile').value = '';
+    loadItems();
+  } catch (e) { say('itemsMsg', 'Erreur : ' + e.message); }
+});
+</script>
+</body>
+</html>
